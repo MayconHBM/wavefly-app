@@ -141,7 +141,7 @@ def limpar_erro(ex):
 def bloqueio_youtube(m):
     m = m.lower()
     if "confirm your age" in m or "age-restrict" in m:
-        return False          # restrição de idade não é bloqueio de robô: só o login resolve, e esperar não adianta
+        return False          # restrição de idade não é bloqueio de robô: esperar não adianta (vai direto para a alternativa)
     return "not a bot" in m or "sign in to confirm" in m
 
 
@@ -1235,7 +1235,7 @@ def rel_do_arquivo(destino, nome, exts):
 
 # --------------------------------------------------------------------------- pausa / modo rápido / registro
 PAUSA = {"on": False}
-DEV = {"rapido": False, "freio": False, "trocadas": [], "log": [], "medidas": [], "gap": 1.0, "suave_ate": 0, "rede_n": 4, "conv_n": 4, "esfriar": 0.0, "ult_rede": 0.0, "ok": 0, "falha": 0, "longas_min": 0, "falhas_det": [], "cond_wifi": False, "cond_carga": False, "bat_min": 20, "lotes": []}
+DEV = {"rapido": False, "freio": False, "trocadas": [], "log": [], "medidas": [], "gap": 1.0, "suave_ate": 0, "rede_n": 4, "conv_n": 4, "esfriar": 0.0, "ult_rede": 0.0, "ok": 0, "falha": 0, "longas_min": 0, "falhas_det": [], "finais": [], "cond_wifi": False, "cond_carga": False, "bat_min": 20, "lotes": []}
 DEV_LOCK = threading.Lock()
 class Limite:
     """Semáforo cujo limite pode mudar na hora (o painel do desenvolvedor ajusta)."""
@@ -1284,7 +1284,7 @@ def dev_log(tipo, msg):
         DEV["_sujo"] = True
 
 
-_LOG_CHAVES = ("log", "medidas", "ok", "falha", "falhas_det", "trocadas", "lotes")
+_LOG_CHAVES = ("log", "medidas", "ok", "falha", "falhas_det", "trocadas", "lotes", "finais")
 
 
 def _salvar_log():
@@ -1362,10 +1362,10 @@ def definir_pausa(v):
 
 def definir_ajustes(rede=None, conv=None, leve=None):
     if rede is not None:
-        DEV["rede_n"] = max(2, min(5, int(rede)))
+        DEV["rede_n"] = max(2, min(4, int(rede)))
         REDE.set(DEV["rede_n"])
     if conv is not None:
-        DEV["conv_n"] = max(2, min(5, int(conv)))
+        DEV["conv_n"] = max(2, min(4, int(conv)))
         CONV.set(DEV["conv_n"])
     dev_log("ajuste", "downloads=%d conversões=%d" % (DEV["rede_n"], DEV["conv_n"]))
 
@@ -1591,7 +1591,7 @@ def dev_estado():
             "por_hora": atual["por_hora"], "normal": r_nor, "veloz": r_rap,
             "ok": DEV["ok"], "falha": DEV["falha"], "cont": c, "log": log,
             "rede_n": DEV["rede_n"], "conv_n": DEV["conv_n"], "longas_min": DEV["longas_min"],
-            "falhas_det": [f for f in DEV["falhas_det"] if f.get("fim") == "final"][-30:] + [f for f in DEV["falhas_det"] if f.get("fim") != "final"][-25:], "trocadas": list((DEV.get("trocadas") or [])[-300:]), "lotes": list(DEV["lotes"][-5:]),
+            "finais": list(DEV["finais"]), "falhas_det": [f for f in DEV["falhas_det"] if f.get("fim") == "final"][-30:] + [f for f in DEV["falhas_det"] if f.get("fim") != "final"][-25:], "trocadas": list((DEV.get("trocadas") or [])[-300:]), "lotes": list(DEV["lotes"][-5:]),
             "cond": {"wifi": DEV["cond_wifi"], "carga": DEV["cond_carga"], "bat_min": DEV["bat_min"]},
             "aparelho": _seguro("aparelho", estado_aparelho, None), "bloqueio": _seguro("bloqueio", condicao_bloqueia, ""), "esfriar_s": max(0, int(DEV["esfriar"] - time.time())), "leitura_ha": int(time.time() - _EST["t"]) if _EST["t"] else None, "leitura_ok": _EST["v"] is not None,
             "fila_int": _seguro("fila", fila_interna, [])}
@@ -1832,9 +1832,9 @@ def buscar_alternativas(it):
             if cob < minimo:
                 rejeitados.append((cob, "%s -> só %d%% das palavras" % (desc, int(cob * 100))))
                 continue
-            if curto and art and not (art & b):
+            if curto and art and not (art & b) and not (d0 and c and abs(c - d0) <= max(8, 0.05 * d0)):
                 rejeitados.append((cob, "%s -> falta o artista" % desc))
-                continue            # título curto ("Hello", "Vogue"): exige o artista também
+                continue            # título curto ("Hello", "Vogue"): exige o artista, a menos que a duração seja quase igual (~5%)
             n = cob - (abs(c - d0) / d0 if (d0 and c) else 0) - 0.02 * max(0, len(set(_palavras(t))) - len(a))
             aceitos.append((n, e["id"]))
             if n > nota:
@@ -1873,11 +1873,6 @@ def buscar_alternativas(it):
     if melhor and melhor in ordem:      # o escolhido por último (busca com mais critério) vem primeiro
         ordem.remove(melhor); ordem.insert(0, melhor)
     return ["https://www.youtube.com/watch?v=" + v for v in ordem[:3]]
-
-
-def buscar_alternativa(it):
-    r = buscar_alternativas(it)
-    return r[0] if r else None
 
 
 ALT_SEM = threading.Semaphore(3)      # no máximo 3 buscas ao mesmo tempo (o celular não engasga)
@@ -1980,6 +1975,13 @@ def tratar_falha(it, erro):
             it["_podealt"] = True
     DEV["falha"] += 1
     _marcar_falhas(it.get("url"), "final")
+    try:       # lista completa das falhas finais para o relatório (o detalhe técnico guarda só as últimas)
+        with DEV_LOCK:
+            u = it.get("url", "")
+            DEV["finais"] = [f for f in DEV["finais"] if f.get("url") != u][-299:] + [
+                {"t": time.strftime("%H:%M:%S"), "titulo": nome, "url": u, "motivo": amigavel(erro)[:90]}]
+    except Exception:
+        pass
     dev_log("erro", "%s: %s" % (nome, erro[:500]))
     if bloqueio:
         msg = "YouTube bloqueou temporariamente (confirmação necessária)"
@@ -3596,7 +3598,7 @@ const aoVivo=x=>!!(x.id&&TITS.get(x.id)&&TITS.get(x.id).live);
 const invalido=x=>!x.pl&&!x.id;
 function tirarLink(url){const ta=$('#ta'),id=vidOf(url);
  ta.value=normLinks(ta.value).replace(LRE,m=>{const l=m.replace(/[.,;)>\]'"]+$/,'');return(l===url||(id&&vidOf(l)===id))?'':m}).replace(/[ \t]+\n/g,'\n').replace(/^[ \t]+|[ \t]+$/gm,'').replace(/\n{2,}/g,'\n').replace(/ {2,}/g,' ').trim();
- PVN=5;cnt()}
+ cnt()}      /* mantém quantos itens estavam abertos (não volta para 5 e "Ver mais") */
 function rpv(){const b=$('#pv');if(!LST.length){b.hidden=true;b.innerHTML='';return}
  const pls=LST.filter(x=>x.pl),sing=LST.filter(x=>!x.pl);pls.forEach(carregaPL);
  const vis=sing.slice(0,PVN),rest=sing.length-vis.length;b.hidden=false;

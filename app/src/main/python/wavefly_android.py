@@ -341,7 +341,7 @@ def rotas(w):
                         w.definir_longas(int(q["longas"][0]))
                     if (q.get("limpar") or [""])[0]:
                         with w.DEV_LOCK:
-                            for k in ("log", "medidas", "falhas_det", "trocadas", "lotes"):
+                            for k in ("log", "medidas", "falhas_det", "trocadas", "lotes", "finais"):
                                 w.DEV[k] = []
                             w.DEV["ok"] = w.DEV["falha"] = 0
                         w._salvar_log()

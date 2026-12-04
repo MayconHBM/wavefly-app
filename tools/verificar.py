@@ -88,9 +88,9 @@ try:
     assert w.mover_copiar(["solta.mp3"], "Vazia")["ok"] == 1
     w.TIT_CACHE["BwLs22Hxi6Q"] = {"titulo": "Hello", "canal": "Adele - Topic"}
     it = {"titulo": "Hello", "url": "https://www.youtube.com/watch?v=BwLs22Hxi6Q", "dur": 365}
-    assert w.buscar_alternativa(it).endswith("DDDDDDDDDDD")
+    assert w.buscar_alternativas(it)[0].endswith("DDDDDDDDDDD")
     it["dur"] = 100
-    assert w.buscar_alternativa(it) is None
+    assert w.buscar_alternativas(it) == []
     ok("lógica: biblioteca, playlists, mover e alternativa")
     # 4) traduções: toda entrada tem 3 textos; padrões compilam
     for e in ui.DICT:

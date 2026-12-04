@@ -10,6 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -149,3 +150,18 @@ jobs:
             gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}" || true
             gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" || true
           done < apagar.tsv
+
+      - name: Limpar execuções antigas do GitHub (mantém as 5 mais recentes)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # apaga só execuções já concluídas; a atual e as em andamento ficam
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100" --paginate \
+            --jq '.workflow_runs[] | select(.status=="completed") | [.created_at,.id] | @tsv' \
+            | sort -r | tail -n +6 > runs.tsv || true
+          echo "Execuções a apagar: $(wc -l < runs.tsv)"
+          while IFS=$'\t' read -r _data id; do
+            [ -z "$id" ] && continue
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" || true
+          done < runs.tsv
