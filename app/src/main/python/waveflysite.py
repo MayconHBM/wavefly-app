@@ -1707,6 +1707,7 @@ def _processar(it):
     tt = it["_t"]
     with DEV_LOCK:
         DEV["ok"] += 1
+        DEV["bloqs"] = 0
         for f in DEV["falhas_det"]:
             if f.get("url") == it.get("url"):
                 f["fim"] = "rec"
@@ -1714,7 +1715,7 @@ def _processar(it):
                                "espera": max(0, tt.get("espera", 0)), "total": time.monotonic() - t_ini,
                                "rap": bool(it.get("_rap")), "fim": time.time()})
         del DEV["medidas"][:-400]
-    if DEV["freio"] and DEV["rapido"] and DEV["esfriar"] <= time.time():
+    if DEV["freio"] and DEV["rapido"] and DEV["esfriar"] <= time.time() and time.time() >= DEV.get("freio_min", 0):
         DEV["freio"] = False      # a pausa acabou e o YouTube respondeu bem: volta à configuração escolhida
         DEV["suave_ate"] = time.time() + SUAVE_SEG
         REDE.set(min(SUAVE_N, DEV["rede_n"]))
@@ -1745,8 +1746,9 @@ def pegar():
             if i["status"] == "fila" and i.get("_nao_antes", 0) <= agora:
                 # músicas curtas primeiro (duração desconhecida conta como uma música comum)
                 d = i.get("dur") or DURS.get(chave(i["url"]), 0) or 240
-                if melhor is None or d < melhor[0] - 60:
-                    melhor = (d, i)
+                nova = 0 if not i.get("_tent") else 1      # quem ainda não foi tentado passa na frente de quem já falhou (um vídeo teimoso não trava a fila)
+                if melhor is None or nova < melhor[2] or (nova == melhor[2] and d < melhor[0] - 60):
+                    melhor = (d, i, nova)
         if melhor:
             i = melhor[1]
             i.update(status="baixando", pct=0, vel="Lendo título…", erro="", cancel=False)
@@ -1934,7 +1936,11 @@ def tratar_falha(it, erro):
     e = erro.lower()
     if bloqueio:
         acionar_freio("YouTube pediu confirmação (bloqueio)")
-        DEV["esfriar"] = time.time() + 240
+        DEV["bloqs"] = DEV.get("bloqs", 0) + 1
+        pausa = min(1200, 240 * (2 ** (DEV["bloqs"] - 1)))      # 4 min, 8, 16, até 20: bloqueio em sequência = YouTube ainda bravo
+        DEV["esfriar"] = time.time() + pausa
+        DEV["freio_min"] = time.time() + 1200                    # só sai do ritmo reduzido depois de 20 min sem bloqueio
+        dev_log("freio", "Bloqueio seguido nº %d: pausa de %d min" % (DEV["bloqs"], pausa // 60))
     permanente = (any(x in e for x in ("private video", "members-only", "copyright", "claimed content", "blocked it", "who has blocked", "in your country", "vpn or a proxy", "confirm your age")) or bool(re.search(r"\bage\b|age-restrict|age restrict", e))) and "try again" not in e
     suspeito_indisp = any(x in e for x in ("unsupported url", "extractor", "not a valid", "video unavailable", "not available", "no longer available", "this video"))
     if suspeito_indisp and not permanente:
