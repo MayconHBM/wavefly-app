@@ -1,0 +1,21 @@
+LAGO NEGRO - projeto Android (o jogo roda dentro de um WebView, em tela cheia, deitado)
+
+COMO GERAR O APK (pelo GitHub, sem precisar de Android SDK no celular)
+1. Crie um repositório novo e vazio no GitHub.
+2. No Termux, dentro desta pasta:
+     git init
+     git add .
+     git commit -m "Lago Negro"
+     git branch -M main
+     git remote add origin https://github.com/SEU_USUARIO/SEU_REPO.git
+     git push -u origin main
+3. No GitHub, abra a aba Actions. O fluxo "Gerar APK" roda sozinho (uns 3 a 5 minutos).
+   Se não rodar, clique em "Gerar APK" > Run workflow.
+4. Quando terminar, abra a execução e baixe o artefato "lago-negro-apk" (um zip com app-debug.apk).
+5. Extraia, instale o APK e permita "fontes desconhecidas" se o Android pedir.
+
+PARA ATUALIZAR O JOGO: troque o arquivo app/src/main/assets/index.html e faça push de novo.
+
+OBSERVAÇÃO: este projeto foi montado sem poder compilar no ambiente do Claude (sem Android SDK
+e com os servidores do Google bloqueados). O código é simples e usa só o que vem no Android,
+mas se o fluxo do GitHub der erro, mande o texto do erro que eu corrijo.
