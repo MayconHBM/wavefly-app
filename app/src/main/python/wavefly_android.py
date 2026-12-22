@@ -337,6 +337,8 @@ def rotas(w):
                         g2 = lambda k: (q.get(k) or [""])[0]
                         w.definir_condicoes(g2("wifi") == "1" if g2("wifi") != "" else None, g2("carga") == "1" if g2("carga") != "" else None,
                                             int(g2("batmin")) if g2("batmin").isdigit() else None)
+                    if (q.get("cliente") or [""])[0]:
+                        w.definir_cliente(q["cliente"][0])
                     if (q.get("longas") or [""])[0].isdigit():
                         w.definir_longas(int(q["longas"][0]))
                     if (q.get("limpar") or [""])[0]:

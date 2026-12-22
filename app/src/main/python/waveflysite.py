@@ -1235,7 +1235,7 @@ def rel_do_arquivo(destino, nome, exts):
 
 # --------------------------------------------------------------------------- pausa / modo rápido / registro
 PAUSA = {"on": False}
-DEV = {"rapido": False, "freio": False, "trocadas": [], "log": [], "medidas": [], "gap": 1.0, "suave_ate": 0, "rede_n": 4, "conv_n": 4, "esfriar": 0.0, "ult_rede": 0.0, "ok": 0, "falha": 0, "longas_min": 0, "falhas_det": [], "finais": [], "cond_wifi": False, "cond_carga": False, "bat_min": 20, "lotes": []}
+DEV = {"rapido": False, "freio": False, "trocadas": [], "log": [], "medidas": [], "gap": 1.5, "suave_ate": 0, "rede_n": 4, "conv_n": 4, "esfriar": 0.0, "ult_rede": 0.0, "ok": 0, "falha": 0, "longas_min": 0, "falhas_det": [], "finais": [], "cliente": "", "bloq_t": 0.0, "prox_rede": 0.0, "cond_wifi": False, "cond_carga": False, "bat_min": 20, "lotes": []}
 DEV_LOCK = threading.Lock()
 class Limite:
     """Semáforo cujo limite pode mudar na hora (o painel do desenvolvedor ajusta)."""
@@ -1460,6 +1460,22 @@ def _amostrar_lote():
 threading.Thread(target=_amostrar_lote, daemon=True, name="wf-lote").start()
 
 
+CLIENTES_OK = {"padrao": "", "tv": "tv", "web_embedded": "web_embedded", "android_vr": "android_vr", "mweb": "mweb"}
+
+
+def definir_cliente(nome):
+    """Cliente do YouTube usado nas leituras e downloads ("padrao" = o do próprio yt-dlp). Serve para testar qual bloqueia menos."""
+    c = CLIENTES_OK.get(str(nome or "padrao"))
+    if c is None or c == DEV.get("cliente", ""):
+        return
+    DEV["cliente"] = c
+    if c:
+        OPTS["extractor_args"] = {"youtube": {"player_client": [c]}}
+    else:
+        OPTS.pop("extractor_args", None)
+    dev_log("ajuste", "cliente do YouTube: %s" % (c or "padrão do yt-dlp"))
+
+
 def definir_longas(minutos):
     DEV["longas_min"] = max(0, min(100000, int(minutos)))
     dev_log("ajuste", "músicas longas: %s" % ("sempre baixar" if not DEV["longas_min"] else "até %d min (+3 de margem)" % DEV["longas_min"]))
@@ -1503,11 +1519,14 @@ def _pegar(sem, it, chave):
 
 def rede_pegar(it):
     _pegar(REDE, it, "_rede")
-    # intervalo variável (0,8x a 2x): pedidos em ritmo certinho parecem robô
+    # intervalo variável (0,8x a 2x): pedidos em ritmo certinho parecem robô.
+    # Cada pedido reserva a sua vez, então vários downloads não saem no mesmo segundo (ao abrir o app saíam 3 ou 4 juntos).
     mult = 2.0 if time.time() < DEV.get("suave_ate", 0) else 1.0     # volta suave depois do freio: intervalo dobrado
-    espera = DEV["gap"] * mult * random.uniform(0.8, 2.0) - (time.time() - DEV["ult_rede"])
-    if espera > 0:
-        esperar(espera, lambda: it["cancel"])
+    with DEV_LOCK:
+        vez = max(time.time(), DEV["ult_rede"], DEV["prox_rede"])
+        DEV["prox_rede"] = vez + DEV["gap"] * mult * random.uniform(0.8, 2.0)
+    while time.time() < vez and not it["cancel"]:          # espera em passos curtos (esperar() dorme de 1 em 1 s e juntaria as vagas)
+        time.sleep(min(0.25, max(0.01, vez - time.time())))
     if it["cancel"]:
         rede_soltar(it)
         raise RuntimeError("cancelado_pelo_usuario")
@@ -1590,7 +1609,7 @@ def dev_estado():
     return {"rapido": DEV["rapido"], "freio": DEV["freio"], "pausado": PAUSA["on"], "medias": atual["medias"], "medianas": atual["medianas"], "n": atual["n"],
             "por_hora": atual["por_hora"], "normal": r_nor, "veloz": r_rap,
             "ok": DEV["ok"], "falha": DEV["falha"], "cont": c, "log": log,
-            "rede_n": DEV["rede_n"], "conv_n": DEV["conv_n"], "longas_min": DEV["longas_min"],
+            "rede_n": DEV["rede_n"], "conv_n": DEV["conv_n"], "longas_min": DEV["longas_min"], "cliente": DEV.get("cliente", ""),
             "finais": list(DEV["finais"]), "falhas_det": [f for f in DEV["falhas_det"] if f.get("fim") == "final"][-30:] + [f for f in DEV["falhas_det"] if f.get("fim") != "final"][-25:], "trocadas": list((DEV.get("trocadas") or [])[-300:]), "lotes": list(DEV["lotes"][-5:]),
             "cond": {"wifi": DEV["cond_wifi"], "carga": DEV["cond_carga"], "bat_min": DEV["bat_min"]},
             "aparelho": _seguro("aparelho", estado_aparelho, None), "bloqueio": _seguro("bloqueio", condicao_bloqueia, ""), "esfriar_s": max(0, int(DEV["esfriar"] - time.time())), "leitura_ha": int(time.time() - _EST["t"]) if _EST["t"] else None, "leitura_ok": _EST["v"] is not None,
@@ -1936,11 +1955,14 @@ def tratar_falha(it, erro):
     e = erro.lower()
     if bloqueio:
         acionar_freio("YouTube pediu confirmação (bloqueio)")
-        DEV["bloqs"] = DEV.get("bloqs", 0) + 1
-        pausa = min(1200, 240 * (2 ** (DEV["bloqs"] - 1)))      # 4 min, 8, 16, até 20: bloqueio em sequência = YouTube ainda bravo
-        DEV["esfriar"] = time.time() + pausa
-        DEV["freio_min"] = time.time() + 1200                    # só sai do ritmo reduzido depois de 20 min sem bloqueio
-        dev_log("freio", "Bloqueio seguido nº %d: pausa de %d min" % (DEV["bloqs"], pausa // 60))
+        agora_b = time.time()
+        if agora_b - DEV.get("bloq_t", 0) >= 60:             # vários downloads bloqueados juntos = um bloqueio só
+            DEV["bloq_t"] = agora_b
+            DEV["bloqs"] = DEV.get("bloqs", 0) + 1
+            pausa = min(1200, 240 * (2 ** (DEV["bloqs"] - 1)))      # 4 min, 8, 16, até 20: bloqueio em sequência = YouTube ainda bravo
+            DEV["esfriar"] = max(DEV["esfriar"], agora_b + pausa)
+            DEV["freio_min"] = agora_b + 1200                    # só sai do ritmo reduzido depois de 20 min sem bloqueio
+            dev_log("freio", "Bloqueio seguido nº %d: pausa de %d min" % (DEV["bloqs"], pausa // 60))
     permanente = (any(x in e for x in ("private video", "members-only", "copyright", "claimed content", "blocked it", "who has blocked", "in your country", "vpn or a proxy", "confirm your age")) or bool(re.search(r"\bage\b|age-restrict|age restrict", e))) and "try again" not in e
     suspeito_indisp = any(x in e for x in ("unsupported url", "extractor", "not a valid", "video unavailable", "not available", "no longer available", "this video"))
     if suspeito_indisp and not permanente:
@@ -1951,6 +1973,13 @@ def tratar_falha(it, erro):
         permanente = True        # "indisponível" depois de 2 tentativas: não adianta insistir (poupa vaga e tempo no lote)
     if not permanente and tent <= 4:
         atraso = 0 if (tent == 1 and not bloqueio) else (90 * tent if bloqueio else 12 * tent)
+        if "ffmpeg not found" in e:           # o conversor não abriu (provável falta de memória com vários ao mesmo tempo): espera um pouco
+            atraso = max(atraso, 25)
+            try:
+                loc = OPTS.get("ffmpeg_location", "")
+                dev_log("conversao", "ffmpeg não abriu (pasta %s: %s)" % (loc or "?", "existe" if loc and os.path.exists(os.path.join(loc, "ffmpeg")) else "sem arquivo"))
+            except Exception:
+                pass
         # Nos testes, trocar de cliente do YouTube sempre piorou ("format not available"), então fica o de sempre.
         # O login (cookies) estraga a extração; só entra na última tentativa, quando já não há nada a perder.
         it["_alt"] = 0
