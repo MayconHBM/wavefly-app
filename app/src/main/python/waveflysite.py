@@ -1035,8 +1035,13 @@ def limpar_cancelado(it, so_sobras=False):
     limpar_pasta_vazia(os.path.join(d, nome))
 
 
+def sem_links(t):
+    """Tira os endereços do texto do erro antes de procurar palavras: o aviso de bloqueio do yt-dlp traz um link com "Extractors" e parecia "link não reconhecido"."""
+    return re.sub(r"https?://\S+", " ", t or "")
+
+
 def amigavel(erro):
-    e = (erro or "").lower()
+    e = sem_links(erro).lower()
     if any(x in e for x in ("claimed content", "blocked it", "who has blocked", "in your country", "vpn or a proxy", "copyright")):
         return "Bloqueado por direitos autorais ou pela região."
     if "confirm your age" in e or "age-restrict" in e:
@@ -1952,7 +1957,7 @@ def tratar_falha(it, erro):
                                   "alt": it.get("_alt", 0), "dur": it.get("dur", 0), "erro": erro[:600], "tb": tb[:700]})
         del DEV["falhas_det"][:-60]
     bloqueio = bloqueio_youtube(erro)
-    e = erro.lower()
+    e = sem_links(erro).lower()
     if bloqueio:
         acionar_freio("YouTube pediu confirmação (bloqueio)")
         agora_b = time.time()
@@ -1964,7 +1969,9 @@ def tratar_falha(it, erro):
             DEV["freio_min"] = agora_b + 1200                    # só sai do ritmo reduzido depois de 20 min sem bloqueio
             dev_log("freio", "Bloqueio seguido nº %d: pausa de %d min" % (DEV["bloqs"], pausa // 60))
     permanente = (any(x in e for x in ("private video", "members-only", "copyright", "claimed content", "blocked it", "who has blocked", "in your country", "vpn or a proxy", "confirm your age")) or bool(re.search(r"\bage\b|age-restrict|age restrict", e))) and "try again" not in e
-    suspeito_indisp = any(x in e for x in ("unsupported url", "extractor", "not a valid", "video unavailable", "not available", "no longer available", "this video"))
+    suspeito_indisp = (not bloqueio) and any(x in e for x in ("unsupported url", "extractor", "not a valid", "video unavailable", "not available", "no longer available", "this video"))
+    if bloqueio:
+        permanente = False        # bloqueio do YouTube nunca é "vídeo indisponível": espera e tenta de novo
     if suspeito_indisp and not permanente:
         permanente = indisponivel_de_verdade(it)      # o YouTube confirma? Senão, foi falha passageira
     tent = it.get("_tent", 0) + 1
