@@ -294,17 +294,27 @@ def sync_cookies():
 
 
 def obter_info(url, alt=0, cook=False):
-    """alt > 0: tentativa com outro 'cliente' do YouTube (usado quando o endereço do vídeo foi recusado)."""
-    base_opts = dict(OPTS, cookiefile=cookie_copia()) if (cook and sync_cookies()) else OPTS
+    """Lê os metadados; se um cliente alternativo não expuser formatos, tenta o cliente padrão."""
+    base_opts = dict(OPTS, cookiefile=cookie_copia()) if (cook and sync_cookies()) else dict(OPTS)
     cli = CLIENTES_ALT[min(alt, len(CLIENTES_ALT) - 1)]
     if cli:
-        with yt_dlp.YoutubeDL(dict(base_opts, extractor_args={"youtube": {"player_client": cli}})) as ydl:
+        base_opts["extractor_args"] = {"youtube": {"player_client": cli}}
+
+    try:
+        with yt_dlp.YoutubeDL(base_opts) as ydl:
             info = ydl.extract_info(url, download=False)
             base = _nome_base(ydl, info)
-        return info, info.get("title", "sem título"), base
-    with yt_dlp.YoutubeDL(base_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-        base = _nome_base(ydl, info)
+    except Exception as ex:
+        if "requested format is not available" not in str(ex).lower():
+            raise
+        # Clientes como mweb/tv podem não expor formatos compatíveis.
+        # Tenta uma única vez com o cliente padrão do yt-dlp, sem alternar para clientes experimentais.
+        fallback_opts = dict(base_opts)
+        fallback_opts.pop("extractor_args", None)
+        dev_log("formatos", "Cliente selecionado sem formatos compatíveis; tentando o cliente padrão do yt-dlp.")
+        with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            base = _nome_base(ydl, info)
     return info, info.get("title", "sem título"), base
 
 
@@ -1964,6 +1974,10 @@ def tratar_falha(it, erro):
             DEV["freio_min"] = agora_b + 1200                    # só sai do ritmo reduzido depois de 20 min sem bloqueio
             dev_log("freio", "Bloqueio seguido nº %d: pausa de %d min" % (DEV["bloqs"], pausa // 60))
     permanente = (any(x in e for x in ("private video", "members-only", "copyright", "claimed content", "blocked it", "who has blocked", "in your country", "vpn or a proxy", "confirm your age")) or bool(re.search(r"\bage\b|age-restrict|age restrict", e))) and "try again" not in e
+    # Não repete a mesma extração quando o YouTube exige confirmação anti-bot.
+    # O freio global já pausa novas tentativas dos demais itens da fila.
+    if bloqueio:
+        permanente = True
     suspeito_indisp = any(x in e for x in ("unsupported url", "extractor", "not a valid", "video unavailable", "not available", "no longer available", "this video"))
     if suspeito_indisp and not permanente:
         permanente = indisponivel_de_verdade(it)      # o YouTube confirma? Senão, foi falha passageira
